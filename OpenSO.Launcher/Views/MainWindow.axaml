@@ -158,25 +158,34 @@
                   </StackPanel>
                 </Grid>
 
-                <!-- City map banner — the thumbnail.png shipped with the map, read from the local client
-                     install (Content/Cities/city_{CityMapId}/). Collapsed until the client is installed. -->
-                <Border CornerRadius="8" ClipToBounds="True" Height="110"
-                        Background="{DynamicResource CardAlt}" IsVisible="{Binding HasCityThumbnail}">
-                  <Image Source="{Binding CityThumbnail}" Stretch="UniformToFill"/>
-                </Border>
-                <Grid ColumnDefinitions="*,*,*">
-                  <StackPanel Grid.Column="0">
-                    <TextBlock Text="{Binding PlayersOnline}" Foreground="{DynamicResource Accent}" FontSize="30" FontWeight="Bold"/>
-                    <TextBlock Text="players online" Foreground="{DynamicResource Ink3}" FontSize="12"/>
-                  </StackPanel>
-                  <StackPanel Grid.Column="1">
-                    <TextBlock Text="{Binding LotsOnline}" Foreground="{DynamicResource Good}" FontSize="30" FontWeight="Bold"/>
-                    <TextBlock Text="lots online" Foreground="{DynamicResource Ink3}" FontSize="12"/>
-                  </StackPanel>
-                  <StackPanel Grid.Column="2">
-                    <TextBlock Text="{Binding ServerTimeText}" Foreground="{DynamicResource Ink}" FontSize="22" FontWeight="SemiBold"/>
-                    <TextBlock Text="in-game time" Foreground="{DynamicResource Ink3}" FontSize="12"/>
-                  </StackPanel>
+                <!-- Live counters with the city map thumbnail to their RIGHT, so it sits directly under
+                     the shard name/status in the header row. Every city ships exactly one 180x135 render
+                     (resolved by CityMaps from the client or the TSO install), so it's drawn at native
+                     size — stretching it to the card width upscaled it ~7x into a blurry banner, and
+                     giving it its own row left a wide empty band beside it. Stretch=None never scales up;
+                     the Max* values only guard an unexpectedly large custom map. The Auto column collapses
+                     to nothing when there's no thumbnail (client not installed yet — the margin goes with
+                     it), so the counters just take the full width as before. -->
+                <Grid ColumnDefinitions="*,Auto">
+                  <Grid Grid.Column="0" ColumnDefinitions="*,*,*" VerticalAlignment="Center">
+                    <StackPanel Grid.Column="0">
+                      <TextBlock Text="{Binding PlayersOnline}" Foreground="{DynamicResource Accent}" FontSize="30" FontWeight="Bold"/>
+                      <TextBlock Text="players online" Foreground="{DynamicResource Ink3}" FontSize="12"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1">
+                      <TextBlock Text="{Binding LotsOnline}" Foreground="{DynamicResource Good}" FontSize="30" FontWeight="Bold"/>
+                      <TextBlock Text="lots online" Foreground="{DynamicResource Ink3}" FontSize="12"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                      <TextBlock Text="{Binding ServerTimeText}" Foreground="{DynamicResource Ink}" FontSize="22" FontWeight="SemiBold"/>
+                      <TextBlock Text="in-game time" Foreground="{DynamicResource Ink3}" FontSize="12"/>
+                    </StackPanel>
+                  </Grid>
+                  <Border Grid.Column="1" CornerRadius="8" ClipToBounds="True" VerticalAlignment="Center"
+                          Margin="20,0,0,0" Background="{DynamicResource CardAlt}"
+                          IsVisible="{Binding HasCityThumbnail}">
+                    <Image Source="{Binding CityThumbnail}" Stretch="None" MaxWidth="360" MaxHeight="270"/>
+                  </Border>
                 </Grid>
                 <TextBlock Foreground="{DynamicResource Ink3}" FontSize="11">
                   <Run Text="Game version: "/><Run Text="{Binding ServerGameVersion}" Foreground="{DynamicResource Ink2}"/>
@@ -258,9 +267,20 @@
                   <TextBlock Text="The Sims Online" Foreground="{DynamicResource Ink}" FontWeight="SemiBold"/>
                   <TextBlock Text="{Binding AssetsState}" Classes="sub" TextWrapping="Wrap"/>
                 </StackPanel>
-                <Button Grid.Column="2" Content="{Binding TsoReinstallButtonText}" Command="{Binding ReinstallTsoCommand}"
-                        IsEnabled="{Binding !Busy}"
-                        Background="{DynamicResource CardAlt}" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" Padding="14,7" CornerRadius="6" Margin="0,0,12,0"/>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" Margin="0,0,12,0">
+                  <!-- Offered only when NOTHING is installed (CanUseExistingTso): copying another install on
+                       this machine is a deliberate choice, never a silent substitute for a verified
+                       download. The tooltip names the source, which comes from the Maxis registry and can
+                       point at a different server's install. -->
+                  <Button Content="Use existing copy" Command="{Binding UseExistingTsoCommand}"
+                          IsVisible="{Binding CanUseExistingTso}" IsEnabled="{Binding !Busy}"
+                          ToolTip.Tip="{Binding TsoCopySourcePath, StringFormat='Copy the game files from {0} instead of downloading 1.27 GB'}"
+                          Background="{DynamicResource CardAlt}" Foreground="{DynamicResource Ink2}" FontWeight="SemiBold" Padding="14,7" CornerRadius="6"/>
+                  <Button Content="{Binding TsoReinstallButtonText}" Command="{Binding ReinstallTsoCommand}"
+                          IsEnabled="{Binding !Busy}"
+                          ToolTip.Tip="Download a fresh, verified copy of the game files (~1.27 GB)"
+                          Background="{DynamicResource CardAlt}" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" Padding="14,7" CornerRadius="6"/>
+                </StackPanel>
                 <TextBlock Grid.Column="3" Text="{Binding AssetsStatusText}" VerticalAlignment="Center" Foreground="{DynamicResource Accent}" FontWeight="Bold"/>
               </Grid>
             </Border>
@@ -271,9 +291,9 @@
                   <TextBlock Text="3D Mesh Pack" Foreground="{DynamicResource Ink}" FontWeight="SemiBold"/>
                   <TextBlock Text="{Binding RemeshState}" Classes="sub" TextWrapping="Wrap"/>
                 </StackPanel>
-                <Button Grid.Column="2" Content="Install" Command="{Binding InstallRemeshCommand}" IsEnabled="{Binding !Busy}"
+                <Button Grid.Column="2" Content="{Binding RemeshButtonText}" Command="{Binding InstallRemeshCommand}" IsEnabled="{Binding !Busy}"
                         Background="{DynamicResource CardAlt}" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" Padding="14,7" CornerRadius="6" Margin="0,0,12,0"/>
-                <TextBlock Grid.Column="3" Text="{Binding RemeshInstalled}" VerticalAlignment="Center" Foreground="{DynamicResource Accent}" FontWeight="Bold"/>
+                <TextBlock Grid.Column="3" Text="{Binding RemeshStatusText}" VerticalAlignment="Center" Foreground="{DynamicResource Accent}" FontWeight="Bold"/>
               </Grid>
             </Border>
 

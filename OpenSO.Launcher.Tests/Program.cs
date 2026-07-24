@@ -125,6 +125,7 @@ internal static class Program
         Test("TsoInstallDetector: registry beats a legacy path; duplicate paths collapse to top provenance", TestTsoCandidatePrecedenceAndDedup);
         Test("TsoInstallDetector.SelectBest prefers a complete candidate, else incomplete, else null", TestTsoSelectBest);
         Test("TsoInstallDetector.SelectCopySource returns a complete NON-managed source (else null)", TestTsoSelectCopySource);
+        Test("First install with a pre-existing retail copy: managed is Absent but a copy source IS offered", TestTsoFirstInstallOffersExistingCopy);
         Test("RegistryWriter.PlanTsoInstall resets Maxis InstallDir in BOTH views (WOW6432Node + native)", TestRegistryTsoResetPlan);
         Test("RegistryWriter.PlanFsoInstall targets the FreeSO subkey in both views", TestRegistryFsoPlan);
         await Test("TsoInstaller.CopyFromExistingAsync copies a legacy install in + registers (reset) the managed path", TestTsoCopyFromExisting);
@@ -1782,6 +1783,38 @@ internal static class Program
     }
 
     private static readonly string[] AllTsoDirs = { "uigraphics", "objectdata", "packingslips", "sounddata" };
+
+    /// <summary>The FIRST-INSTALL case: nothing in the launcher-managed dir, but a complete retail copy
+    /// exists elsewhere (registry). The UI offers "Use existing copy" here, and the gate for that must be
+    /// the MANAGED dir's state — NOT "is TSO installed", because SelectBest trusts the best candidate found
+    /// anywhere, so the external copy alone already reports the game as installed.</summary>
+    private static void TestTsoFirstInstallOffersExistingCopy()
+    {
+        var managed = Path.Combine(NewTmp(), "OpenSO", "The Sims Online"); // never created — nothing installed yet
+        var retail = MakeTsoFixture("retail", parentForm: true, includeTuning: true, AllTsoDirs);
+
+        var candidates = TsoInstallDetector.BuildCandidates(managed, new[] { retail }, Array.Empty<string>());
+
+        var managedCandidate = candidates.FirstOrDefault(c => c.Provenance == TsoProvenance.Managed);
+        Assert(managedCandidate != null, "the managed location is always a candidate, even when empty");
+        Assert(managedCandidate!.Validation.State == TsoInstallState.Absent,
+            "the managed dir is Absent — nothing has been installed by the launcher yet");
+
+        // Why the gate can't be !AssetsInstalled: the external copy makes the game look installed.
+        Assert(TsoInstallDetector.SelectBest(candidates)!.Provenance == TsoProvenance.Registry,
+            "SelectBest trusts the external complete copy, so AssetsInstalled is already true here");
+
+        var copySource = TsoInstallDetector.SelectCopySource(candidates, managed);
+        Assert(copySource != null, "the retail copy IS offered as a copy source on a first install");
+        Assert(copySource!.Provenance == TsoProvenance.Registry, "the offered source is the external copy");
+        Assert(copySource.Validation.TsoClientDir != null, "the copy source resolves a TSOClient dir to copy from");
+
+        // Once the launcher has its own complete install, the offer must disappear (reinstall = fresh download).
+        var installed = MakeTsoFixture("managed-complete", parentForm: true, includeTuning: true, AllTsoDirs);
+        var afterInstall = TsoInstallDetector.BuildCandidates(installed, new[] { retail }, Array.Empty<string>());
+        Assert(afterInstall.First(c => c.Provenance == TsoProvenance.Managed).Validation.State == TsoInstallState.Complete,
+            "after installing, the managed dir is Complete — the copy offer is gated off");
+    }
 
     private static void TestTsoValidateComplete()
     {

@@ -28,10 +28,6 @@ public partial class MainViewModel : ObservableObject
     private readonly TsoInstallDetector _tsoDetector;
     private readonly GameLauncher _launcher;
 
-    /// <summary>The most recent TSO detection (managed / registry / legacy candidates, each validated).
-    /// Drives the assets state labels and the reinstall/repair copy-source decision. Refreshed by
-    /// <see cref="RefreshAsync"/>.</summary>
-    private IReadOnlyList<TsoCandidate> _tsoCandidates = Array.Empty<TsoCandidate>();
     private readonly NewsService _news;
     private readonly SelfUpdateService _selfUpdate;
     private readonly StatusService _status;
@@ -135,14 +131,44 @@ public partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(AssetsStatusText))]
     [NotifyPropertyChangedFor(nameof(TsoReinstallButtonText))]
     private bool _assetsIncomplete;
-    [ObservableProperty] private bool _remeshInstalled;
+
+    /// <summary>Path of a COMPLETE TSO install detected elsewhere on this machine that could be copied in
+    /// instead of downloading (null when there isn't one). Shown on the "Use existing copy" button so the
+    /// origin is visible before it's used — it comes from the Maxis registry, which may point at another
+    /// server's install.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanUseExistingTso))]
+    private string? _tsoCopySourcePath;
+    private TsoCandidate? _tsoCopySource;
+
+    /// <summary>True when the launcher-MANAGED TSO location holds nothing. Deliberately NOT the same as
+    /// !AssetsInstalled: SelectBest trusts the best candidate found ANYWHERE (registry / legacy), so a
+    /// pre-existing retail copy elsewhere on the machine already makes AssetsInstalled true while the
+    /// managed dir is still empty — which is precisely the first-install case the copy offer exists for.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanUseExistingTso))]
+    private bool _managedTsoAbsent = true;
+
+    /// <summary>Whether to offer copying a detected install instead of downloading: only when the managed
+    /// location is empty and a complete copy exists elsewhere. Once files are actually installed here,
+    /// "Reinstall" must mean a verified fresh download rather than swapping in another unverified local
+    /// tree (see <see cref="ReinstallTsoAsync"/>).</summary>
+    public bool CanUseExistingTso => ManagedTsoAbsent && TsoCopySourcePath != null;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RemeshStatusText))]
+    [NotifyPropertyChangedFor(nameof(RemeshButtonText))]
+    private bool _remeshInstalled;
     [ObservableProperty] private string _remeshState = "Checking…";
 
     /// <summary>Short status word shown on the Installer cards (kinder than a raw True/False).</summary>
     public string ClientStatusText => ClientInstalled ? "Installed" : "Missing";
     public string AssetsStatusText => AssetsInstalled ? "Installed" : AssetsIncomplete ? "Incomplete" : "Missing";
+    public string RemeshStatusText => RemeshInstalled ? "Installed" : "Missing";
     /// <summary>The TSO card's action reads "Repair" when something is there but incomplete, else "Reinstall".</summary>
     public string TsoReinstallButtonText => AssetsIncomplete ? "Repair" : "Reinstall";
+    /// <summary>The mesh-pack action, matching the other cards. InstallRemeshAsync re-runs the install
+    /// unconditionally, so "Reinstall" is accurate once the pack is present.</summary>
+    public string RemeshButtonText => RemeshInstalled ? "Reinstall" : "Install";
 
     // Game (client) version: the installed client's version.txt vs the version the server requires.
     // A mismatch means the client must update before it can connect (login version protocol).
@@ -440,9 +466,14 @@ public partial class MainViewModel : ObservableObject
             var fso = installed.FirstOrDefault(s => s.Code == "FSO");
             var rms = installed.FirstOrDefault(s => s.Code == "RMS");
 
-            _tsoCandidates = tsoCandidates;
             var tsoBest = TsoInstallDetector.SelectBest(tsoCandidates);
             var tsoState = tsoBest?.Validation.State ?? TsoInstallState.Absent;
+            // A complete install elsewhere on this machine, offered as an explicit copy source when the
+            // MANAGED dir is still empty (CanUseExistingTso) — never used implicitly by a reinstall.
+            _tsoCopySource = TsoInstallDetector.SelectCopySource(tsoCandidates, _tsoDetector.ManagedTsoDir);
+            TsoCopySourcePath = _tsoCopySource?.Path;
+            var managedTso = tsoCandidates.FirstOrDefault(c => c.Provenance == TsoProvenance.Managed);
+            ManagedTsoAbsent = (managedTso?.Validation.State ?? TsoInstallState.Absent) == TsoInstallState.Absent;
 
             ClientInstalled = fso?.IsInstalled == true;
             AssetsInstalled = tsoState == TsoInstallState.Complete;
@@ -524,22 +555,58 @@ public partial class MainViewModel : ObservableObject
         finally { EndOperation(ok); await RefreshAsync(); TrimMemory(); }
     }
 
-    /// <summary>Reinstall/repair the TSO game files into the launcher-managed location. If a COMPLETE copy is
-    /// detected elsewhere (e.g. a legacy retail install), it's copied in — no 1.27 GB re-download; otherwise
-    /// the assets are downloaded fresh from the Internet Archive. Either way the Maxis registry pointer is
-    /// reset to the managed path so a stale/incomplete pointer can't win. Blocked while the game runs (it
-    /// reads these assets), serialized behind the install gate, cancellable at shutdown.</summary>
+    /// <summary>Reinstall/repair the TSO game files: ALWAYS a fresh, MD5-verified download from the Internet
+    /// Archive. It deliberately never copies from another install found on this machine — "Reinstall" is what
+    /// you press when the files are suspect, and the detector's completeness check is only structural
+    /// (tuning.dat + four non-empty dirs, no hashing), so another local tree is no more trustworthy than the
+    /// one being replaced and may even be a modified copy belonging to a different server. Reusing a detected
+    /// copy is a separate, explicit action offered only when nothing is installed
+    /// (<see cref="UseExistingTsoAsync"/>). The Maxis registry pointer is reset to the managed path either
+    /// way. Blocked while the game runs (it reads these assets), serialized behind the install gate,
+    /// cancellable at shutdown.</summary>
     [RelayCommand]
     private async Task ReinstallTsoAsync()
     {
         if (Busy || BlockedByRunningGame()) return;
         ClearError();
         Busy = true; Progress = 0; Section = "DOWNLOADS";
-        var managedTsoDir = System.IO.Path.Combine(_config.ResolvedInstallRoot(), Components.InstallDirName("TSO"));
-        var source = TsoInstallDetector.SelectCopySource(_tsoCandidates, managedTsoDir);
-        Notify(source != null
-            ? "Repairing The Sims Online from your existing copy…"
-            : "Reinstalling The Sims Online (~1.27 GB, from the Internet Archive)…");
+        Notify("Reinstalling The Sims Online (~1.27 GB, from the Internet Archive)…");
+        bool ok = false;
+        try
+        {
+            var reporter = MakeReporter();
+            await _installGate.WaitAsync(_shutdownCts.Token);
+            try
+            {
+                // completeSource: null — never silently reuse a local copy on a reinstall (see remarks).
+                _activeInstall = _orchestrator.ReinstallTsoAsync(_config.ResolvedInstallRoot(), null, reporter,
+                    _shutdownCts.Token);
+                await _activeInstall;
+            }
+            finally { _installGate.Release(); }
+            Notify("The Sims Online reinstalled.");
+            ok = true;
+        }
+        catch (OperationCanceledException) { /* launcher closing */ }
+        catch (Exception ex) { HandleOperationFailure("The Sims Online reinstall", ex); }
+        finally { EndOperation(ok); await RefreshAsync(); TrimMemory(); }
+    }
+
+    /// <summary>Install the TSO game files by COPYING a complete install already on this machine (a retail
+    /// copy, or another launcher's) instead of downloading 1.27 GB. Offered only when nothing is installed
+    /// yet and only as a deliberate button press — never as a silent fallback — because the source is
+    /// whatever the Maxis registry happens to point at, which can be another server's (possibly modified)
+    /// install. <see cref="TsoCopySourcePath"/> is shown on the button's tooltip so the origin is visible
+    /// before clicking.</summary>
+    [RelayCommand]
+    private async Task UseExistingTsoAsync()
+    {
+        if (Busy || BlockedByRunningGame()) return;
+        var source = _tsoCopySource;
+        if (source == null) return; // detection changed under us — nothing to copy
+        ClearError();
+        Busy = true; Progress = 0; Section = "DOWNLOADS";
+        Notify($"Copying The Sims Online from {source.Path}…");
         bool ok = false;
         try
         {
@@ -552,11 +619,11 @@ public partial class MainViewModel : ObservableObject
                 await _activeInstall;
             }
             finally { _installGate.Release(); }
-            Notify("The Sims Online reinstalled.");
+            Notify("The Sims Online installed from your existing copy.");
             ok = true;
         }
         catch (OperationCanceledException) { /* launcher closing */ }
-        catch (Exception ex) { HandleOperationFailure("The Sims Online reinstall", ex); }
+        catch (Exception ex) { HandleOperationFailure("The Sims Online copy", ex); }
         finally { EndOperation(ok); await RefreshAsync(); TrimMemory(); }
     }
 
