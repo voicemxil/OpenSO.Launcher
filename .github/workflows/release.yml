@@ -330,6 +330,9 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      # for RELEASE_NOTES.md (the release body) — this job otherwise only downloads artifacts
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -347,6 +350,9 @@ jobs:
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
           name: OpenSO Launcher ${{ steps.ver.outputs.tag }}
+          # The release page shows the repo's RELEASE_NOTES.md — update it alongside the version bump,
+          # or the new release publishes with the previous release's notes.
+          body_path: RELEASE_NOTES.md
           files: |
             artifacts/*.zip
             artifacts/*.exe

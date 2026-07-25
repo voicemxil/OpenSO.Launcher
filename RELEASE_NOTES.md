@@ -1,0 +1,20 @@
+# OpenSO Launcher 0.4.3
+
+## Linux
+- **Ships as an AppImage.** Self-update understands AppImage installs and replaces the single file atomically, rather than trying to swap a directory that isn't there.
+- The embedded AppImage runtime is **pinned and hash-verified**, and is the static build — no `libfuse2` required on the host.
+- Hardened Linux archive extraction, including preserving the executable bit through a self-update.
+
+## The Sims Online: detection, repair and reinstall
+- **Detects an existing TSO install** — launcher-managed, registry, or a legacy retail path — and validates that it is actually complete rather than trusting a bare folder.
+- A partial or truncated install is reported as **Incomplete** with what's missing, and offers a repair.
+- **Reinstall now always downloads a fresh, verified copy.** It previously reused another install found on your machine without saying so, which — because the source comes from the Maxis registry — could be an unrelated server's game files.
+- Reusing a local copy is still supported, but as a deliberate **"Use existing copy"** action that names the folder it would copy from, offered only when nothing is installed yet. It saves the 1.27 GB download on a fresh setup.
+
+## Self-update
+- **Fixed: the launcher could not update on accounts with non-Latin usernames.** Greek, Cyrillic, CJK and similar profile names were mangled into garbage in the update script, and the update failed with "the launcher cannot be found at the path specified".
+- **No more console window during an update.** A command window used to flash — and could be left stranded on screen showing an error.
+
+## Interface
+- **The city map is legible.** Genesis' map thumbnail never appeared at all, because the shard runs one of the original TSO maps and the launcher only looked among the OpenSO-bundled ones. It's now shown at its natural size instead of being blown up sevenfold into a blur, and sits beside the live server stats under the shard name.
+- The 3D Mesh Pack row on the Installer page showed the literal text "True" instead of its install state, and its button now reads Reinstall once the pack is present.
