@@ -747,6 +747,14 @@ internal static class Program
         Assert(!script.Contains(":\\"), "no literal absolute path is baked into the script");
         Assert(script.Contains("(goto) 2>nul & del \"%~f0\""), "self-delete keeps the no-stranded-window idiom");
 
+        // The copy must retry on failure, bounded: a silently-failed xcopy that relaunches the OLD exe
+        // is the 0.4.2 -> 0.4.3 update loop (locked DLLs from another instance / a transient AV scan).
+        Assert(script.Contains(":copy") && script.Contains("if not errorlevel 1 goto copied"),
+            "the copy checks its own success instead of falling through");
+        Assert(script.Contains("if %tries% geq 30 goto copied"), "the retry loop is bounded (~30s), never infinite");
+        var xcopyLine = script.Split('\n').First(l => l.Contains("xcopy"));
+        Assert(script.IndexOf(":copy") < script.IndexOf(xcopyLine.Trim()), "the retry label precedes the copy");
+
         // The paths (Greek profile, spaces, trailing slash) must ride the command line verbatim.
         var greekProfile = "C:\\Users\\Δημήτρης";
         var args = SelfUpdateService.BuildWindowsSwapArgs(

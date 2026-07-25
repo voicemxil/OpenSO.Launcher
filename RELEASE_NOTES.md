@@ -1,4 +1,4 @@
-# OpenSO Launcher 0.4.3
+# OpenSO Launcher 0.4.4
 
 ## Linux
 - **Ships as an AppImage.** Self-update understands AppImage installs and replaces the single file atomically, rather than trying to swap a directory that isn't there.
@@ -12,6 +12,7 @@
 - Reusing a local copy is still supported, but as a deliberate **"Use existing copy"** action that names the folder it would copy from, offered only when nothing is installed yet. It saves the 1.27 GB download on a fresh setup.
 
 ## Self-update
+- **Fixed: updating could loop forever when a second launcher window was open.** A background instance kept the launcher's files locked, the update silently failed, and the old version relaunched and tried again endlessly. The launcher is now single-instance, and the updater retries a blocked copy for up to 30 seconds instead of failing silently. (This fix is why 0.4.3 was pulled.)
 - **Fixed: the launcher could not update on accounts with non-Latin usernames.** Greek, Cyrillic, CJK and similar profile names were mangled into garbage in the update script, and the update failed with "the launcher cannot be found at the path specified".
 - **No more console window during an update.** A command window used to flash — and could be left stranded on screen showing an error.
 

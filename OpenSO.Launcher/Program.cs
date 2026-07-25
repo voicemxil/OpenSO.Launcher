@@ -5,6 +5,10 @@ namespace OpenSO.Launcher;
 
 internal static class Program
 {
+    /// <summary>Held (never disposed) for the process lifetime — releasing it would let a second
+    /// instance in. See the single-instance block in <see cref="Main"/>.</summary>
+    private static System.Threading.Mutex? _singleInstance;
+
     [System.STAThread]
     public static void Main(string[] args)
     {
@@ -25,6 +29,20 @@ internal static class Program
         // Avalonia bootstrap so the check needs no window server.
         if (SmokeTest.IsRequested(args))
             System.Environment.Exit(SmokeTest.Run());
+
+        // SINGLE INSTANCE. A second launcher window is not just clutter — it broke self-update: the
+        // swap script waits only for the pid that spawned it, so any other instance keeps the DLLs
+        // locked, xcopy fails, the OLD exe relaunches, checks for updates again, and loops forever
+        // (v0.4.3 rollback, 2026-07-25). The mutex is held for the process lifetime; a crashed
+        // instance's handles close with it, destroying the named mutex, so a crash never locks the
+        // launcher out. --smoke above deliberately bypasses this: CI runs smoke checks concurrently
+        // and headless, where the lock serves no purpose.
+        _singleInstance = new System.Threading.Mutex(true, "OpenSO.Launcher.SingleInstance", out var isFirst);
+        if (!isFirst)
+        {
+            Log.Info("Another launcher instance is already running - exiting.");
+            System.Environment.Exit(0);
+        }
 
         // args flows through to App.OnFrameworkInitializationCompleted as
         // IClassicDesktopStyleApplicationLifetime.Args, where LauncherArgs.HasUpdateGame checks for

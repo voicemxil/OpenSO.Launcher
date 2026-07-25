@@ -292,7 +292,22 @@ public sealed class SelfUpdateService : ISelfUpdateService
         sb.AppendLine("@echo off");
         sb.AppendLine(":wait");
         sb.AppendLine($"tasklist /FI \"PID eq {pid}\" 2>NUL | find \"{pid}\" >NUL && (timeout /t 1 /nobreak >NUL & goto wait)");
-        sb.AppendLine("xcopy /E /Y /I \"%~1\\*\" \"%~2\\\" >NUL");
+        // The copy RETRIES for up to ~30s instead of failing silently: batch continues past a failed
+        // xcopy, and relaunching the OLD exe after a silent failure is exactly the 0.4.2 -> 0.4.3
+        // update loop (another instance held the DLLs; antivirus scans lock transiently too). The
+        // single-instance mutex removes the main lock source, but the swap must still never treat a
+        // failed copy as success.
+        // flat structure on purpose: %tries% inside a parenthesized block expands at parse time
+        // (before the increment), the classic batch delayed-expansion trap
+        sb.AppendLine("set /a tries=0");
+        sb.AppendLine(":copy");
+        sb.AppendLine("xcopy /E /Y /I \"%~1\\*\" \"%~2\\\" >NUL 2>NUL");
+        sb.AppendLine("if not errorlevel 1 goto copied");
+        sb.AppendLine("set /a tries+=1");
+        sb.AppendLine("if %tries% geq 30 goto copied");
+        sb.AppendLine("timeout /t 1 /nobreak >NUL");
+        sb.AppendLine("goto copy");
+        sb.AppendLine(":copied");
         sb.AppendLine("start \"\" \"%~2\\OpenSO.Launcher.exe\"");
         sb.AppendLine("rmdir /S /Q \"%~3\"");
         // A plain `del "%~f0"` line makes cmd re-read the (now deleted) file for the next
