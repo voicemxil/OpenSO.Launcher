@@ -934,13 +934,12 @@ internal static class Program
         Assert(threw, $"extraction rejects {label}");
     }
 
-    /// <summary>A localhost URL that is guaranteed to refuse connections (server started then stopped).</summary>
-    private static async Task<string> ClosedUrlAsync()
-    {
-        var (url, stop) = await LocalServer.ServeBytes(Array.Empty<byte>());
-        stop();
-        return url;
-    }
+    /// <summary>A localhost URL that is guaranteed to refuse connections. Deliberately NOT a
+    /// bound-then-released ephemeral port: a LocalServer started later in the same test can re-bind
+    /// the freed port, at which point the "unreachable" manifest URL serves the fake release feed and
+    /// fails hard on its schema instead of falling back (seen as a macOS CI flake, 2026-07-25).
+    /// Port 1 (tcpmux) never has a listener on a CI runner or dev box - instant connection refused.</summary>
+    private static Task<string> ClosedUrlAsync() => Task.FromResult("http://127.0.0.1:1/");
 
     // ---- FIX C: canonical per-RID client manifest (openso-manifest.json) ----
 
