@@ -31,6 +31,7 @@ public partial class MainViewModel : ObservableObject
     private readonly NewsService _news;
     private readonly SelfUpdateService _selfUpdate;
     private readonly StatusService _status;
+    private readonly PayoutsService _payouts;
     private readonly LauncherSettings _settings;
     private string? _fsoPath;
     private string? _tsoClientPath;
@@ -208,6 +209,18 @@ public partial class MainViewModel : ObservableObject
     private DateTime? _lastStatusSuccessAtLocal;
     public ObservableCollection<TopLot> TopLots { get; } = new();
 
+    // ---- Daily money-object payout rates (/userapi/payouts, ships with server v0.4.3) --------------
+    /// <summary>Tiles for the DAILY PAYOUTS card. Empty (card hidden) until the server answers — a
+    /// pre-0.4.3 production server 404s, and the card simply appears once the server is upgraded.</summary>
+    public ObservableCollection<PayoutItem> Payouts { get; } = new();
+    [ObservableProperty] private bool _payoutsAvailable;
+    /// <summary>Caption naming today's boosted object, or empty when the rebalance picked none.</summary>
+    [ObservableProperty] private string _payoutsBonusText = "";
+    /// <summary>The rates change once a night and the server caches for 5 minutes, so refresh at most
+    /// this often from the steady status poll. A manual Refresh forces past it.</summary>
+    private static readonly TimeSpan PayoutsRefreshEvery = TimeSpan.FromMinutes(30);
+    private DateTime _payoutsFetchedAtUtc = DateTime.MinValue;
+
     public string PlayButtonText => !ClientInstalled ? "INSTALL" : GameUpdateAvailable ? "UPDATE GAME" : "PLAY";
     public bool HasUpdate => UpdateVersion != null;
     public string LauncherVersion => "OpenSO Launcher " + SelfUpdateService.CurrentVersion();
@@ -264,6 +277,7 @@ public partial class MainViewModel : ObservableObject
         _news = services.News;
         _selfUpdate = services.SelfUpdate;
         _status = services.Status;
+        _payouts = services.Payouts;
         _launcher = services.Launcher;
         _settings = LauncherSettings.Load();
         // Defensive: if a persisted value isn't a mode we can actually offer (e.g. "DirectX" carried
@@ -440,6 +454,31 @@ public partial class MainViewModel : ObservableObject
         }
 
         RecomputeGameUpdate(); // server version just refreshed — re-check it against the installed client
+
+        await LoadPayoutsAsync(); // throttled internally; rides the same poll so no extra loop to manage
+    }
+
+    /// <summary>Refreshes the DAILY PAYOUTS card, at most every <see cref="PayoutsRefreshEvery"/> (the
+    /// rates only change nightly). A null answer — offline, or a production server that predates the
+    /// endpoint — hides the card rather than erroring: the card's whole appearance is gated on data,
+    /// so the same launcher build lights up the moment the server is upgraded.</summary>
+    private async Task LoadPayoutsAsync()
+    {
+        if (DateTime.UtcNow - _payoutsFetchedAtUtc < PayoutsRefreshEvery) return;
+        _payoutsFetchedAtUtc = DateTime.UtcNow; // stamp before the call so a failing server isn't hammered
+
+        var p = await _payouts.GetAsync();
+        if (p == null)
+        {
+            PayoutsAvailable = false;
+            Payouts.Clear();
+            return;
+        }
+
+        Payouts.Clear();
+        foreach (var s in p.Skills) Payouts.Add(new PayoutItem(s));
+        PayoutsBonusText = string.IsNullOrEmpty(p.BonusSkill) ? "" : $"Today's bonus: {p.BonusSkill}";
+        PayoutsAvailable = Payouts.Count > 0;
     }
 
     /// <summary>Re-probes the install state and updates the UI. Never throws (fire-and-forgotten from
@@ -765,6 +804,7 @@ public partial class MainViewModel : ObservableObject
         IsRefreshing = true;
         try
         {
+            _payoutsFetchedAtUtc = DateTime.MinValue;         // manual refresh always re-asks for the daily rates
             var statusTask = LoadStatusAsync();              // refreshes server stats + recomputes game-update state
             var selfUpdateTask = CheckLauncherUpdateAsync();  // independent network call — run alongside it
             await statusTask;

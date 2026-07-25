@@ -17,6 +17,7 @@ public sealed class AppServices
     public required NewsService News { get; init; }
     public required SelfUpdateService SelfUpdate { get; init; }
     public required StatusService Status { get; init; }
+    public required PayoutsService Payouts { get; init; }
     public required GameLauncher Launcher { get; init; }
 
     /// <summary>Builds the default production service graph from a fresh config.</summary>
@@ -33,6 +34,7 @@ public sealed class AppServices
             News = new NewsService(config),
             SelfUpdate = new SelfUpdateService(config),
             Status = new StatusService(config),
+            Payouts = new PayoutsService(config),
             Launcher = new GameLauncher(),
         };
     }

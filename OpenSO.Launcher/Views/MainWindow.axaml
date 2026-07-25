@@ -13,6 +13,16 @@
         WindowStartupLocation="CenterScreen">
 
   <Window.Styles>
+    <!-- DAILY PAYOUTS tiles: quiet card border by default, teal for today's boosted object -->
+    <Style Selector="Border.payout">
+      <Setter Property="Background" Value="{DynamicResource Card}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+    </Style>
+    <Style Selector="Border.payout.bonus">
+      <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
+      <Setter Property="BorderThickness" Value="2"/>
+    </Style>
     <!-- Sidebar nav buttons (sidebar is a fixed dark frosted panel, so its text is light) -->
     <Style Selector="Button.nav">
       <Setter Property="HorizontalAlignment" Value="Stretch"/>
@@ -206,6 +216,47 @@
                       <TextBlock Grid.Column="1" Text="{Binding Name}" Foreground="{DynamicResource Ink}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                       <TextBlock Grid.Column="2" Text="{Binding Players}" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" VerticalAlignment="Center"/>
                     </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
+            <!-- DAILY PAYOUTS — the money-object rates from /userapi/payouts (server >= v0.4.3). The
+                 whole section is data-gated: a server without the endpoint means PayoutsAvailable stays
+                 false and nothing renders, so this ships ahead of the server upgrade safely. -->
+            <StackPanel IsVisible="{Binding PayoutsAvailable}" Spacing="6">
+              <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,4,0,2">
+                <TextBlock Grid.Column="0" Classes="label" Text="DAILY PAYOUTS"/>
+                <TextBlock Grid.Column="2" Text="{Binding PayoutsBonusText}" Foreground="{DynamicResource Accent}"
+                           FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
+              </Grid>
+              <ItemsControl ItemsSource="{Binding Payouts}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <WrapPanel Orientation="Horizontal"/>
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:PayoutItem">
+                    <Border Width="104" CornerRadius="8" Padding="6,8" Margin="0,0,8,8"
+                            Classes="payout" Classes.bonus="{Binding IsBonus}">
+                      <StackPanel Spacing="3" HorizontalAlignment="Center">
+                        <!-- native-res catalog sprite; Stretch=None keeps the pixel art crisp -->
+                        <Image Source="{Binding Icon}" Width="41" Height="41" Stretch="None" HorizontalAlignment="Center"/>
+                        <TextBlock Text="{Binding Name}" Foreground="{DynamicResource Ink2}" FontSize="10"
+                                   TextAlignment="Center" TextWrapping="Wrap" MaxLines="2" Height="26"/>
+                        <TextBlock Text="{Binding PercentText}" Foreground="{DynamicResource Ink}" FontSize="16"
+                                   FontWeight="Bold" TextAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="2">
+                          <TextBlock Text="▲" Foreground="{DynamicResource Good}" FontSize="9" VerticalAlignment="Center"
+                                     IsVisible="{Binding VariationUp}"/>
+                          <TextBlock Text="▼" Foreground="{DynamicResource Bad}" FontSize="9" VerticalAlignment="Center"
+                                     IsVisible="{Binding VariationDown}"/>
+                          <TextBlock Text="{Binding VariationText}" Foreground="{DynamicResource Ink3}" FontSize="10"
+                                     VerticalAlignment="Center"/>
+                        </StackPanel>
+                      </StackPanel>
+                    </Border>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>

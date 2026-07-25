@@ -19,5 +19,6 @@ namespace OpenSO.Launcher.Models;
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(LauncherSettings))]
 [JsonSerializable(typeof(ServerStatus))]
+[JsonSerializable(typeof(DailyPayouts))] // /userapi/payouts (PayoutSkill pulled in automatically)
 [JsonSerializable(typeof(System.Collections.Generic.List<Services.NewsItem>))] // NewsService's offline feed cache
 internal sealed partial class LauncherJsonContext : JsonSerializerContext;
