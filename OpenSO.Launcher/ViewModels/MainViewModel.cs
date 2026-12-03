@@ -993,6 +993,8 @@ public partial class MainViewModel : ObservableObject
             await _installGate.WaitAsync(_shutdownCts.Token);
             try
             {
+                // Install the release the server is actually running (not "latest") when we know it.
+                _orchestrator.ClientTargetVersion = StatsAvailable ? ServerGameVersion : null;
                 _activeInstall = _orchestrator.InstallAsync("FSO", _config.ResolvedInstallRoot(), reporter,
                     onUnsupported: code => Notify($"{code} installer not ported yet — install it separately for now."),
                     _shutdownCts.Token);
@@ -1075,6 +1077,8 @@ public partial class MainViewModel : ObservableObject
                 }
                 else
                 {
+                    // Full package for the version the server is running, same target the delta path used.
+                    _orchestrator.ClientTargetVersion = StatsAvailable ? ServerGameVersion : null;
                     _activeInstall = _orchestrator.InstallAsync("FSO", _config.ResolvedInstallRoot(), reporter,
                         onUnsupported: code => Notify($"{code} not available."), _shutdownCts.Token);
                     await _activeInstall;
