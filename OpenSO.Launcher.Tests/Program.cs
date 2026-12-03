@@ -74,6 +74,10 @@ internal static class Program
         Test("Manifest with an unknown schemaVersion / malformed body fails hard (no downgrade)", TestManifestBadSchemaOrShape);
         await Test("Per-RID manifest is the FIRST source (wins over the GitHub release feed)", TestManifestIsFirstSource);
         await Test("Manifest unavailable falls back to the GitHub exact-RID asset", TestManifestUnavailableFallsBackToGitHub);
+        await Test("Full install targets the SERVER's release, not latest, when the server version is known", TestFullInstallTargetsServerVersion);
+        await Test("Full install falls back to latest when the server's release has no manifest", TestFullInstallFallsBackWhenTagManifestMissing);
+        await Test("A reachable-but-wrong per-tag manifest fails hard (no fallback to latest)", TestBadTagManifestFailsHard);
+        await Test("A target version that is not a plain vX.Y.Z tag is ignored", TestNonTagTargetVersionIgnored);
         await Test("Client download rejects a wrong SHA-256 and discards the file BEFORE extraction", TestClientSha256MismatchDiscardsBeforeExtract);
         await Test("Client download accepts a correct SHA-256", TestClientSha256MatchAccepted);
 
@@ -1032,6 +1036,97 @@ internal static class Program
             Assert(pkg.Value.Sha256 == sha, "the manifest's sha256 is carried for pre-extraction verification");
         }
         finally { stopMan(); stopFeed(); }
+    }
+
+    private static string ManifestJson(string version, string rid, string url, char shaFill) =>
+        "{\"schemaVersion\":1,\"version\":\"" + version + "\",\"clients\":{\"" + rid +
+        "\":{\"full\":{\"url\":\"" + url + "\",\"sha256\":\"" + new string(shaFill, 64) + "\"}}}}";
+
+    private static async Task TestFullInstallTargetsServerVersion()
+    {
+        // The server runs v1.2.3; "latest" is already v1.2.4 (published, not deployed yet). The launcher
+        // must install v1.2.3, or the client is rejected as mismatched and the update is offered forever.
+        var rid = FsoInstaller.CurrentRid();
+        var utf8 = System.Text.Encoding.UTF8;
+        var (baseUrl, stop) = await LocalServer.ServeRoutes(new Dictionary<string, byte[]>
+        {
+            ["/releases/latest/download/openso-manifest.json"] = utf8.GetBytes(ManifestJson("v1.2.4", rid, "http://example.invalid/latest-full", 'a')),
+            ["/releases/download/v1.2.3/openso-manifest.json"] = utf8.GetBytes(ManifestJson("v1.2.3", rid, "http://example.invalid/server-full", 'b')),
+        });
+        try
+        {
+            var cfg = new LauncherConfig { ClientManifestUrl = baseUrl + "releases/latest/download/openso-manifest.json", ClientReleaseFeed = await ClosedUrlAsync() };
+            var pkg = await new FsoInstaller(cfg, targetVersion: "v1.2.3").ResolveClientPackageAsync(default);
+            Assert(pkg != null && pkg.Value.Url == "http://example.invalid/server-full",
+                "with a known server version, the full package comes from that release's manifest");
+            Assert(pkg!.Value.Sha256 == new string('b', 64), "and carries that release's sha256");
+
+            var latest = await new FsoInstaller(cfg).ResolveClientPackageAsync(default);
+            Assert(latest != null && latest.Value.Url == "http://example.invalid/latest-full",
+                "with no target version, the latest release is used as before");
+        }
+        finally { stop(); }
+    }
+
+    private static async Task TestFullInstallFallsBackWhenTagManifestMissing()
+    {
+        var rid = FsoInstaller.CurrentRid();
+        var (baseUrl, stop) = await LocalServer.ServeRoutes(new Dictionary<string, byte[]>
+        {
+            // Only "latest" exists; the server's tag has no manifest (404).
+            ["/releases/latest/download/openso-manifest.json"] = System.Text.Encoding.UTF8.GetBytes(ManifestJson("v1.2.4", rid, "http://example.invalid/latest-full", 'a')),
+        });
+        try
+        {
+            var cfg = new LauncherConfig { ClientManifestUrl = baseUrl + "releases/latest/download/openso-manifest.json", ClientReleaseFeed = await ClosedUrlAsync() };
+            var pkg = await new FsoInstaller(cfg, targetVersion: "v1.2.3").ResolveClientPackageAsync(default);
+            Assert(pkg != null && pkg.Value.Url == "http://example.invalid/latest-full",
+                "a release with no manifest falls back to the latest release instead of failing the install");
+        }
+        finally { stop(); }
+    }
+
+    private static async Task TestBadTagManifestFailsHard()
+    {
+        var rid = FsoInstaller.CurrentRid();
+        var utf8 = System.Text.Encoding.UTF8;
+        var (baseUrl, stop) = await LocalServer.ServeRoutes(new Dictionary<string, byte[]>
+        {
+            ["/releases/latest/download/openso-manifest.json"] = utf8.GetBytes(ManifestJson("v1.2.4", rid, "http://example.invalid/latest-full", 'a')),
+            ["/releases/download/v1.2.3/openso-manifest.json"] = utf8.GetBytes("{ not valid json "),
+        });
+        try
+        {
+            var cfg = new LauncherConfig { ClientManifestUrl = baseUrl + "releases/latest/download/openso-manifest.json", ClientReleaseFeed = await ClosedUrlAsync() };
+            bool threw = false;
+            try { await new FsoInstaller(cfg, targetVersion: "v1.2.3").ResolveClientPackageAsync(default); }
+            catch (InvalidOperationException) { threw = true; }
+            Assert(threw, "a corrupt per-tag manifest is a hard failure, not a silent downgrade to another release");
+        }
+        finally { stop(); }
+    }
+
+    private static async Task TestNonTagTargetVersionIgnored()
+    {
+        Assert(FsoInstaller.IsReleaseTag("v0.4.3") && FsoInstaller.IsReleaseTag(" v10.20.30 "), "plain tags are accepted");
+        foreach (var bad in new string?[] { null, "", "—", "0.4.3", "v0.4", "v0.4.3-beta", "v0.4.3/../x", "edge", "dev-0", "v1.2.3?x=1" })
+            Assert(!FsoInstaller.IsReleaseTag(bad), $"'{bad}' is not a release tag");
+
+        var rid = FsoInstaller.CurrentRid();
+        var utf8 = System.Text.Encoding.UTF8;
+        var (baseUrl, stop) = await LocalServer.ServeRoutes(new Dictionary<string, byte[]>
+        {
+            ["/releases/latest/download/openso-manifest.json"] = utf8.GetBytes(ManifestJson("v1.2.4", rid, "http://example.invalid/latest-full", 'a')),
+            ["/releases/download/edge/openso-manifest.json"] = utf8.GetBytes(ManifestJson("edge", rid, "http://example.invalid/edge-full", 'c')),
+        });
+        try
+        {
+            var cfg = new LauncherConfig { ClientManifestUrl = baseUrl + "releases/latest/download/openso-manifest.json", ClientReleaseFeed = await ClosedUrlAsync() };
+            var pkg = await new FsoInstaller(cfg, targetVersion: "edge").ResolveClientPackageAsync(default);
+            Assert(pkg != null && pkg.Value.Url == "http://example.invalid/latest-full",
+                "a non-tag target version never reaches a URL; the latest release is used");
+        }
+        finally { stop(); }
     }
 
     private static async Task TestManifestUnavailableFallsBackToGitHub()
@@ -2194,6 +2289,37 @@ internal static class Program
 /// <summary>Minimal in-process HTTP server that serves a fixed byte payload, for download tests.</summary>
 internal static class LocalServer
 {
+    /// <summary>Serves a fixed payload per absolute path and 404 for everything else. Returns the base URL
+    /// (ending in '/').</summary>
+    public static Task<(string BaseUrl, Action Stop)> ServeRoutes(Dictionary<string, byte[]> routes)
+    {
+        var listener = new System.Net.HttpListener();
+        int port = 8080 + Random.Shared.Next(1000, 9000);
+        var prefix = $"http://127.0.0.1:{port}/";
+        listener.Prefixes.Add(prefix);
+        listener.Start();
+
+        var cts = new System.Threading.CancellationTokenSource();
+        _ = Task.Run(async () =>
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                System.Net.HttpListenerContext ctx;
+                try { ctx = await listener.GetContextAsync(); }
+                catch { break; }
+                if (routes.TryGetValue(ctx.Request.Url!.AbsolutePath, out var payload))
+                {
+                    ctx.Response.ContentLength64 = payload.Length;
+                    await ctx.Response.OutputStream.WriteAsync(payload);
+                }
+                else ctx.Response.StatusCode = 404;
+                ctx.Response.OutputStream.Close();
+            }
+        });
+
+        return Task.FromResult((prefix, (Action)(() => { cts.Cancel(); listener.Stop(); })));
+    }
+
     public static Task<(string Url, Action Stop)> ServeBytes(byte[] payload)
     {
         var listener = new System.Net.HttpListener();

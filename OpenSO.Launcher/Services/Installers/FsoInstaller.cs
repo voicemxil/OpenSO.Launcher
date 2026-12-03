@@ -30,13 +30,25 @@ public sealed class FsoInstaller : IComponentInstaller
 
     private readonly LauncherConfig _config;
     private readonly Action<string, string>? _registerInstall; // (code, installDir) -> write registry/local entry
+    private readonly string? _targetVersion; // the version the game server is running, when known
     private static readonly HttpClient Http = new();
 
-    public FsoInstaller(LauncherConfig config, Action<string, string>? registerInstall = null)
+    /// <param name="targetVersion">The version the live server advertises (e.g. <c>v0.4.3</c>), when known.
+    /// The full package is then resolved from THAT release's manifest rather than from "latest", so the
+    /// installed client matches the server it is about to connect to. Null/blank/not a plain
+    /// <c>vX.Y.Z</c> tag means "no target": resolve from the latest release, as before.</param>
+    public FsoInstaller(LauncherConfig config, Action<string, string>? registerInstall = null,
+        string? targetVersion = null)
     {
         _config = config;
         _registerInstall = registerInstall;
+        _targetVersion = IsReleaseTag(targetVersion) ? targetVersion!.Trim() : null;
     }
+
+    /// <summary>True for a plain release tag, <c>vMAJOR.MINOR.PATCH</c>. The target version comes from the
+    /// server's status response and is spliced into a download URL, so anything else is ignored.</summary>
+    internal static bool IsReleaseTag(string? version) =>
+        version != null && System.Text.RegularExpressions.Regex.IsMatch(version.Trim(), @"^v\d{1,6}\.\d{1,6}\.\d{1,6}$");
 
     public async Task InstallAsync(string installPath, IProgress<ProgressReport> progress, CancellationToken ct = default)
     {
@@ -266,6 +278,31 @@ public sealed class FsoInstaller : IComponentInstaller
     /// <summary>Testable overload — <paramref name="rid"/> is normally this machine's <see cref="CurrentRid"/>.</summary>
     internal async Task<ClientPackage?> ResolveClientPackageAsync(string rid, CancellationToken ct)
     {
+        // 0) When we know which version the server is running, install THAT release, not "latest".
+        //    The two differ whenever a release has been published but the server has not deployed it yet
+        //    (up to a day, on the nightly timer) or the server is pinned / rolled back. Installing "latest"
+        //    in that window gives a client the server rejects as mismatched, and the launcher then offers
+        //    the same update again, forever. The per-tag manifest is held to the same strictness as the
+        //    latest one (SelectFromManifest throws on a reachable-but-wrong manifest). If that release has
+        //    no manifest at all, or it cannot be reached, fall through to the latest-release sources below.
+        if (_targetVersion != null
+            && Updates.DeltaUpdateEngine.PerTagManifestUrl(_config.ClientManifestUrl, _targetVersion) is { } tagUrl)
+        {
+            string? tagJson = null;
+            try
+            {
+                using var resp = await GetAsync(tagUrl, ct);
+                if (resp.IsSuccessStatusCode)
+                    tagJson = await resp.Content.ReadAsStringAsync(ct);
+                else
+                    Log.Warn($"No client manifest published for {_targetVersion} (HTTP {(int)resp.StatusCode}); using the latest release instead");
+            }
+            catch (Exception ex) { Log.Warn($"Client manifest lookup for {_targetVersion} failed; using the latest release instead", ex); }
+
+            if (tagJson != null)
+                return SelectFromManifest(tagJson, rid);
+        }
+
         // 1) Canonical per-RID manifest. A NETWORK failure (unreachable / non-success) leaves the manifest
         //    "unavailable" → fall through to the GitHub fallback. But once we HAVE the manifest bytes we
         //    commit to them: SelectFromManifest throws on a malformed / unknown-schema / missing-RID

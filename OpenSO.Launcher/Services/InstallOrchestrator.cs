@@ -108,10 +108,15 @@ public sealed class InstallOrchestrator
             await tso.InstallAsync(dir, progress, ct);
     }
 
+    /// <summary>The version the live game server advertises, when known (set by the view model before a
+    /// client install/update). The FSO installer installs that release instead of "latest" so the client
+    /// matches the server; null means "latest".</summary>
+    public string? ClientTargetVersion { get; set; }
+
     /// <summary>Factory for ported installers. Returns null for components not yet ported.</summary>
     private IComponentInstaller? CreateInstaller(string code) => code switch
     {
-        "FSO" => new FsoInstaller(_config, RegisterInstall),
+        "FSO" => new FsoInstaller(_config, RegisterInstall, ClientTargetVersion),
         "TSO" => new TsoInstaller(_config, RegisterInstall),
         "RMS" => new RmsInstaller(_config, _installState),
         "Mono" => new MonoInstaller(_config),
